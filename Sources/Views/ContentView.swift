@@ -32,7 +32,6 @@ struct ContentView: View {
     @State private var picker: PickerSheet?
     @State private var showsConfigManager = false
     @AppStorage("wclab.guideShown") private var guideShown = false
-    @ObservedObject private var starPrompt = StarPromptController.shared
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -88,13 +87,7 @@ struct ContentView: View {
             OnboardingView { guideShown = true }
         }
         .sheet(item: $shareItem) { ShareSheet(url: $0.url) }
-        .sheet(isPresented: $starPrompt.isPresented, onDismiss: { starPrompt.sheetDismissed() }) {
-            StarPromptView(controller: starPrompt)
-        }
-        .onChange(of: guideShown) { shown in
-            if shown { starPrompt.startIfEligible() }
-        }
-        .alert("WCLab", isPresented: Binding(
+        .alert("玻璃增强版", isPresented: Binding(
             get: { store.message != nil },
             set: { if !$0 { store.message = nil } }
         )) {
@@ -117,8 +110,6 @@ struct ContentView: View {
             }
             #endif
             store.bootstrapEnvironment(showError: false)
-            store.syncCatalog()
-            if guideShown { starPrompt.startIfEligible() }
         }
     }
 
@@ -171,6 +162,40 @@ struct ContentView: View {
                     LabeledContent("Experiment Keys", value: String(store.allEntries.count))
                 }
                 LabeledContent("Config Source", value: store.appliedSourceText)
+            }
+
+            Section {
+                Toggle(isOn: Binding(
+                    get: { store.isGlassPresetEnabled },
+                    set: { store.setGlassPreset(enabled: $0) }
+                )) {
+                    Label("一键开启玻璃全家桶", systemImage: "sparkles")
+                }
+                .disabled(!store.sandboxReady || store.isBusy)
+                Text("液态玻璃界面 + 全屏视频新交互 + 深色气泡，整组开/关。关掉会恢复成第一次修改前的状态。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("玻璃全家桶")
+            } footer: {
+                Text("写入前请先彻底退出微信（上滑清掉后台），写完再冷启动微信生效。写入前会自动备份，改错了可以在备份页还原。")
+            }
+
+            Section {
+                NavigationLink {
+                    GlassKeyScanView()
+                } label: {
+                    Label("实验键扫描", systemImage: "doc.text.magnifyingglass")
+                }
+                NavigationLink {
+                    GlassDiagnosticsView()
+                } label: {
+                    Label("诊断", systemImage: "stethoscope")
+                }
+            } header: {
+                Text("扫描与诊断")
+            } footer: {
+                Text("扫描只读不改：把全部实验键里可能和主题、背景、透明有关的候选键筛出来。出问题时截图诊断页。")
             }
 
             Section {
@@ -249,11 +274,11 @@ struct ContentView: View {
                 }
             }
 
-            Section("Experiment Config") {
+            Section("本地配置") {
                 NavigationLink {
                     ConfigManagerView(onShare: { shareItem = ShareURLItem(url: $0) })
                 } label: {
-                    Label("Remote & Local Config", systemImage: "arrow.down.doc")
+                    Label("Local Config", systemImage: "arrow.down.doc")
                 }
                 .disabled(store.isBusy)
 
@@ -298,7 +323,7 @@ struct ContentView: View {
                 }
             }
         }
-        .navigationTitle("WCLab")
+        .navigationTitle("玻璃增强版")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 if store.showsActivity { ProgressView() }
@@ -582,8 +607,6 @@ struct ConfigManagerView: View {
     @EnvironmentObject private var store: WCLabStore
     @State private var showFileImporter = false
     @State private var showExportDialog = false
-    @State private var showURLSheet = false
-    @State private var urlDraft = ""
     @State private var asksApply = false
 
     private var diffSummary: (added: Int, updated: Int, skipped: Int) {
@@ -641,24 +664,11 @@ struct ConfigManagerView: View {
 
             Section {
                 LabeledContent("Current Source", value: store.appliedSourceText)
-                LabeledContent("Config Version", value: store.remoteTimestamp ?? String(localized: "Not Synced"))
-                Button {
-                    store.syncCatalog(stageForWrite: true)
-                } label: {
-                    Label("Sync Remote Config", systemImage: "icloud.and.arrow.down")
-                }
-                .disabled(store.isBusy)
-
-                Button {
-                    urlDraft = store.remoteURL
-                    showURLSheet = true
-                } label: {
-                    Label("Set Remote URL", systemImage: "link")
-                }
+                LabeledContent("功能清单", value: "内置（纯本地，不联网）")
             } header: {
-                Text("Remote Config")
+                Text("本地清单")
             } footer: {
-                Text("Only the feature list is downloaded. Writing changes only the keys in the list and always uses Merge mode.")
+                Text("玻璃增强版不联网拉取功能清单，精选实验用的是 App 内置的那一份。")
             }
 
             Section("Local Files") {
@@ -696,41 +706,6 @@ struct ConfigManagerView: View {
         }
         .documentPicker(isPresented: $showFileImporter, types: [.json, .plainText, .data]) { url in
             store.importConfigFile(from: url)
-        }
-        .sheet(isPresented: $showURLSheet) {
-            NavigationStack {
-                Form {
-                    Section {
-                        TextField("https://...", text: $urlDraft, axis: .vertical)
-                            .font(.system(.footnote, design: .monospaced))
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                    } header: {
-                        Text("Remote JSON URL")
-                    } footer: {
-                        Text("Leave it empty and save to restore the default URL.")
-                    }
-                    Section {
-                        Button("Restore Default URL") {
-                            urlDraft = WCLabStore.defaultRemoteURL
-                        }
-                    }
-                }
-                .navigationTitle("Remote URL")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { showURLSheet = false }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Save") {
-                            store.updateRemoteURL(urlDraft)
-                            showURLSheet = false
-                        }
-                        .fontWeight(.semibold)
-                    }
-                }
-            }
         }
         .alert("Write to WeChat Cache?", isPresented: $asksApply) {
             Button("Cancel", role: .cancel) {}

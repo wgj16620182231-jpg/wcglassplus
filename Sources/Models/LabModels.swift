@@ -52,7 +52,7 @@ enum AppLanguage {
     static var listSeparator: String { code.hasPrefix("zh") ? "、" : ", " }
 }
 
-/// WCLabFeatures.json：分类 + 功能。App 里打包一份作为默认，启动时用远程的覆盖。
+/// WCLabFeatures.json：分类 + 功能。玻璃增强版只用打包的这一份，不联网拉取。
 struct FeatureCatalog: Codable {
     let timestamp: Double?
     let categories: [LabCategory]?

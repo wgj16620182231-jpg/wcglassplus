@@ -12,12 +12,15 @@ struct AboutView: View {
             Section {
                 HStack(spacing: 10) {
                     BrandMark(size: 40)
-                    Text("WCLab")
+                    Text("玻璃增强版")
                         .font(.headline)
                 }
                 .padding(.vertical, 2)
 
-                GitHubRow(title: "WCLab", url: "https://github.com/huami1314/WCLab")
+                Text("基于开源项目 WCLab（作者 huami1314）修改，遵循 GPL-3.0 协议。本版砍掉了联网拉取功能清单，新增玻璃全家桶预设、实验键扫描与诊断页。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                GitHubRow(title: "上游 WCLab", url: "https://github.com/huami1314/WCLab")
             }
 
             Section {
@@ -113,7 +116,7 @@ struct AboutView: View {
         return VStack(spacing: 5) {
             Text("Version: \(store.appVersion) (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"))")
                 .foregroundStyle(.secondary)
-            Text("Developed by huamidev")
+            Text("基于 WCLab 修改 · 原作者 huamidev")
                 .foregroundStyle(.secondary.opacity(0.7))
             Text("© \(String(year)) huamidev. All rights reserved.")
                 .foregroundStyle(.secondary.opacity(0.5))

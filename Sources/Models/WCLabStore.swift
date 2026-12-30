@@ -5,9 +5,6 @@ import SwiftUI
 
 @MainActor
 final class WCLabStore: ObservableObject {
-    /// 固定在 wclab 这个 Release，不跟 WCCC 的 latest 走。
-    static let defaultRemoteURL = "https://github.com/huami1314/WCABTestConfig/releases/download/wclab/WCLabFeatures.json"
-
     // MARK: - 环境与沙盒状态
     @Published var sandboxReady: Bool = false
     /// 选中的逃逸通道：0 = hotd0g（默认），1 = worse_query。
@@ -25,13 +22,11 @@ final class WCLabStore: ObservableObject {
     @Published var allEntries: [ExptKeyRecord] = []
     @Published var keyValues: [String: String] = [:]
 
-    // MARK: - 精选实验与远程清单
-    /// 当前生效的功能清单：远程同步过就用远程的，否则用打包的默认清单。
+    // MARK: - 精选实验（内置清单，纯本地）
+    /// 当前生效的功能清单：只用打包的内置清单，不联网拉取。
     @Published var catalog: FeatureCatalog = CuratedCatalog.bundled
-    @Published var remoteTimestamp: String?
     /// 批量写入时跳过的功能 id（旧版一键一项时 id 就是键名，存储兼容）。
     @Published var disabledFeatureIDs: Set<String> = []
-    @Published var remoteURL: String = WCLabStore.defaultRemoteURL
     @Published var applyMode: ConfigApplyMode = .merge
     @Published var appliedSource: String = "official"
     @Published var stagedPack: StagedConfigPack?
@@ -50,11 +45,8 @@ final class WCLabStore: ObservableObject {
     @Published var cacheLocked: Bool = false
 
     private let defaults = UserDefaults.standard
-    private let kRemoteURL = "wclab.remoteURL"
     private let kApplyMode = "wclab.applyMode"
     private let kAppliedSource = "wclab.appliedSource"
-    private let kRemoteTimestamp = "wclab.remoteTimestamp"
-    private let kCatalog = "wclab.catalog"
     private let kDisabledKeys = "wclab.disabledBatchKeys"
     private let kLockAfterWrite = "wclab.lockAfterWrite"
     private let kContainerPath = "wclab.containerPath"
@@ -132,8 +124,7 @@ final class WCLabStore: ObservableObject {
         let acc2 = AccountSpace(path: "/private/var/mobile/Containers/Data/Application/8B91C2A4/Library/Caches/3c59dc048e8850243be8079a5c74d079/mmexpt")
         accounts = [acc, acc2]
         selectedAccountPath = nil
-        appliedSource = "remote"
-        remoteTimestamp = "2026-10-30 14:20"
+        appliedSource = "official"
 
         let demoEntries: [ExptKeyRecord] = [
             ExptKeyRecord(key: "clicfg_ios26_redesign_enabled", value: "1", exptId: "2130706433", isLabManaged: true),
@@ -174,13 +165,9 @@ final class WCLabStore: ObservableObject {
     // MARK: - 持久化偏好
 
     private func loadPreferences() {
-        if let savedURL = defaults.string(forKey: kRemoteURL), !savedURL.isEmpty {
-            // 以前存的是 WCCC 的配置地址，WCLab 不再读那些文件，回到默认清单。
-            if savedURL.contains("/releases/latest/download/") {
-                defaults.removeObject(forKey: kRemoteURL)
-            } else {
-                remoteURL = savedURL
-            }
+        // 玻璃增强版纯本地：清掉旧版远程清单相关的缓存，功能表只用内置的。
+        for legacy in ["wclab.remoteURL", "wclab.remoteTimestamp", "wclab.catalog"] {
+            defaults.removeObject(forKey: legacy)
         }
         if let mode = ConfigApplyMode(rawValue: defaults.integer(forKey: kApplyMode)) {
             applyMode = mode
@@ -188,13 +175,8 @@ final class WCLabStore: ObservableObject {
         if let src = defaults.string(forKey: kAppliedSource), !src.isEmpty {
             appliedSource = src
         }
-        remoteTimestamp = defaults.string(forKey: kRemoteTimestamp)
         if let arr = defaults.stringArray(forKey: kDisabledKeys) {
             disabledFeatureIDs = Set(arr)
-        }
-        if let data = defaults.data(forKey: kCatalog),
-           let saved = try? JSONDecoder().decode(FeatureCatalog.self, from: data), !saved.features.isEmpty {
-            catalog = saved
         }
         for legacy in ["wclab.remoteDesc", "wclab.remoteFeatures", "wclab.knownContainers"] {
             defaults.removeObject(forKey: legacy)
@@ -225,6 +207,29 @@ final class WCLabStore: ObservableObject {
             let id = exp.category.flatMap { ids.contains($0) ? $0 : nil } ?? fallback
             return id == category.id
         }
+    }
+
+    // MARK: - 玻璃全家桶预设（玻璃增强版新增）
+
+    /// 一键预设：液态玻璃 + 全屏视频新交互 + 深色气泡，整组写入/还原。
+    var glassPreset: LabExperiment {
+        LabExperiment(
+            id: "glassplus_preset",
+            title: "玻璃全家桶",
+            desc: "液态玻璃界面 + 全屏视频新交互 + 深色气泡，整组开/关。",
+            category: "visual",
+            keys: [
+                ExptKeyValue(key: "clicfg_ios26_redesign_enabled", value: "1"),
+                ExptKeyValue(key: "clicfg_video_msg_new_interaction", value: "1"),
+                ExptKeyValue(key: "clicfg_dark_bubble_style", value: "1")
+            ]
+        )
+    }
+
+    var isGlassPresetEnabled: Bool { isExperimentEnabled(glassPreset) }
+
+    func setGlassPreset(enabled: Bool) {
+        setExperiment(glassPreset, enabled: enabled)
     }
 
     // MARK: - 原始快照记录（用于关闭开关精准还原）
@@ -817,18 +822,11 @@ final class WCLabStore: ObservableObject {
         return WCLabExptEngine.verifyKey(key, inDirectory: dir)
     }
 
-    // MARK: - 远程配置拉取 & 本地导入导出
+    // MARK: - 本地配置导入导出
 
     func updateApplyMode(_ mode: ConfigApplyMode) {
         applyMode = mode
         defaults.set(mode.rawValue, forKey: kApplyMode)
-    }
-
-    func updateRemoteURL(_ url: String) {
-        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        remoteURL = trimmed
-        defaults.set(trimmed, forKey: kRemoteURL)
     }
 
     func toggleDisabledFeature(_ id: String) {
@@ -848,84 +846,6 @@ final class WCLabStore: ObservableObject {
     func filteredEntries(of pack: StagedConfigPack) -> [String: String] {
         let excluded = excludedKeys
         return pack.entries.filter { !excluded.contains($0.key) }
-    }
-
-    /// 拉远程功能清单。启动时静默同步只更新清单；手动同步时再把清单里的键放进待写入。
-    /// 远程只写清单里列出的键。
-    func syncCatalog(stageForWrite: Bool = false) {
-        guard let url = URL(string: remoteURL) else {
-            if stageForWrite { message = String(localized: "The remote URL is invalid.") }
-            return
-        }
-        if stageForWrite {
-            guard !isBusy else { return }
-            isBusy = true
-            showsActivity = true
-        }
-        Task {
-            let result = await Self.downloadCatalog(from: url)
-            if stageForWrite {
-                isBusy = false
-                showsActivity = false
-            }
-            guard case .success(let (fetched, sourceFile)) = result else {
-                if case .failure(let reason) = result {
-                    appendLog(String(localized: "Remote sync failed: \(reason.text)"))
-                    if stageForWrite { message = String(localized: "Remote sync failed: \(reason.text)") }
-                }
-                return
-            }
-            catalog = fetched
-            if let encoded = try? JSONEncoder().encode(fetched) {
-                defaults.set(encoded, forKey: kCatalog)
-            }
-            disabledFeatureIDs.formIntersection(experiments.map(\.id))
-            defaults.set(Array(disabledFeatureIDs), forKey: kDisabledKeys)
-            if let ts = fetched.timestamp {
-                let df = DateFormatter()
-                df.dateFormat = "yyyy-MM-dd HH:mm"
-                remoteTimestamp = df.string(from: Date(timeIntervalSince1970: ts))
-                defaults.set(remoteTimestamp, forKey: kRemoteTimestamp)
-            }
-            let keyCount = Set(experiments.flatMap { $0.keys.map(\.key) }).count
-            appendLog(String(localized: "Remote sync done (\(sourceFile)): \(experiments.count) features, \(keyCount) keys"))
-            guard stageForWrite else { return }
-
-            var entries: [String: String] = [:]
-            for exp in experiments {
-                for kv in exp.keys { entries[kv.key] = kv.value }
-            }
-            stagedPack = StagedConfigPack(
-                sourceName: String(localized: "Remote Config"),
-                entries: entries,
-                featureCount: experiments.count,
-                timestampText: remoteTimestamp,
-                isRemote: true
-            )
-            message = String(localized: "Synced \(experiments.count) features with \(entries.count) keys. Confirm to write them to WeChat.")
-        }
-    }
-
-    private struct SyncError: Error { let text: String }
-
-    private nonisolated static func downloadCatalog(from url: URL) async -> Result<(FeatureCatalog, String), SyncError> {
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 15
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        let session = URLSession(configuration: config)
-
-        do {
-            let (data, resp) = try await session.data(from: url)
-            if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
-                return .failure(SyncError(text: "\(url.lastPathComponent) HTTP \(http.statusCode)"))
-            }
-            guard let parsed = CuratedCatalog.decode(data) else {
-                return .failure(SyncError(text: String(localized: "\(url.lastPathComponent): unrecognized format")))
-            }
-            return .success((parsed, url.lastPathComponent))
-        } catch {
-            return .failure(SyncError(text: error.localizedDescription))
-        }
     }
 
     func importConfigFile(from url: URL) {
